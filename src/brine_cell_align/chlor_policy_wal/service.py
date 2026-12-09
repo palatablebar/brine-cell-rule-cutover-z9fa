@@ -280,6 +280,34 @@ class ChlorPolicyWalService:
             for r in rows
         ]
 
+    def append_audit_event(
+        self,
+        event_type: str,
+        policy_version: str,
+        revision: int,
+        batch_id: str | None = None,
+        detail: dict[str, Any] | None = None,
+    ) -> None:
+        """Appends an externally produced lifecycle event (e.g. shadow takeover) to the audit stream."""
+        with self._tx() as now_ms:
+            self._record_audit(event_type, policy_version, int(revision), batch_id, detail or {}, now_ms)
+
+    def freeze_scope(self, scope_kind: str, scope_value: str, reason: str) -> None:
+        """Freezes a version/revision/batch scope so later commits against it are rejected."""
+        if scope_kind not in ("version", "revision", "batch"):
+            raise ValueError(f"unsupported scope_kind: {scope_kind}")
+        with self._tx() as now_ms:
+            row = self._conn.execute("SELECT revision FROM ledger_state WHERE singleton_id = 1").fetchone()
+            cur_rev = int(row["revision"])
+            self._conn.execute(
+                "INSERT OR REPLACE INTO frozen_scopes VALUES (?, ?, ?, ?, ?)",
+                (f"{scope_kind}:{scope_value}", scope_kind, str(scope_value), cur_rev, reason),
+            )
+            self._record_audit(
+                "FREEZE_SCOPE", str(scope_value), cur_rev, None,
+                {"scope_kind": scope_kind, "scope_value": str(scope_value), "reason": reason}, now_ms,
+            )
+
     def _require_revision(self, expected_revision: int) -> sqlite3.Row:
         state = self._conn.execute("SELECT * FROM ledger_state WHERE singleton_id = 1").fetchone()
         if int(state["revision"]) != expected_revision:

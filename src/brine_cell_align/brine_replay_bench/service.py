@@ -3,7 +3,8 @@
 import random
 import time
 import tracemalloc
-from typing import Iterable
+from dataclasses import replace
+from typing import Callable, Iterable, TypeVar
 
 from brine_cell_align.brine_feature_norm import BrineFeatureNormService
 from brine_cell_align.caustic_grad_step import CausticGradStepService
@@ -22,7 +23,9 @@ from brine_cell_align.electrolyzer_feed import (
 from brine_cell_align.membrane_shard_red import MembraneShardRedService
 from brine_cell_align.pinhole_leak_gate import PinholeLeakGateService
 
-from .contracts import BenchReport, FaultReplayReport, FiveWayParityReport, ScenarioOutcome
+from .contracts import BenchReport, DualPathBenchReport, FaultReplayReport, FiveWayParityReport, ScenarioOutcome
+
+_T = TypeVar("_T")
 
 
 class BrineReplayBenchService:
@@ -165,6 +168,58 @@ class BrineReplayBenchService:
         merged = self._red.merge_shard_buckets(buckets, policy)
         self._grad.apply_step(self._grad.accumulate_moments(merged, policy), policy)
         return latencies, len(norm_batches)
+
+    @staticmethod
+    def _timed_peak(fn: Callable[[], _T]) -> tuple[_T, float, float]:
+        """Runs fn under tracemalloc; returns (result, elapsed_ms, peak_kb)."""
+        tracemalloc.start()
+        t0 = time.perf_counter()
+        try:
+            result = fn()
+            elapsed_ms = (time.perf_counter() - t0) * 1000.0
+            _, peak_bytes = tracemalloc.get_traced_memory()
+        finally:
+            tracemalloc.stop()
+        return result, elapsed_ms, peak_bytes / 1024.0
+
+    def run_dual_path_bench(
+        self, items: int = 800, batch_size: int = 40, *, seed: int = 42,
+        max_time_ratio: float = 2.0, max_mem_ratio: float = 2.0,
+    ) -> DualPathBenchReport:
+        """Measures dual (official + shadow) path cost against the single-path production baseline."""
+        if items <= 0 or batch_size <= 0:
+            raise ValueError("items and batch_size must be positive")
+        wal = ChlorPolicyWalService(":memory:")
+        try:
+            policy_official = wal.get_snapshot()
+        finally:
+            wal.close()
+        policy_shadow = replace(
+            policy_official,
+            policy_version="v-dual-shadow",
+            brine_target_gpl=policy_official.brine_target_gpl + 5.0,
+            checkpoint_digest="shadow-bench",
+        )
+        data = self.generate_synthetic_readings(items, seed=seed)
+
+        _, single_ms, single_peak = self._timed_peak(lambda: self._execute_slice_pipeline(data, batch_size, policy_official))
+
+        def _dual() -> None:
+            self._execute_slice_pipeline(data, batch_size, policy_official)
+            self._execute_slice_pipeline(data, batch_size, policy_shadow)
+
+        _, dual_ms, dual_peak = self._timed_peak(_dual)
+
+        time_ratio = dual_ms / max(single_ms, 1e-9)
+        mem_ratio = dual_peak / max(single_peak, 1e-9)
+        return DualPathBenchReport(
+            items=items, batch_size=batch_size,
+            single_elapsed_ms=round(single_ms, 3), dual_elapsed_ms=round(dual_ms, 3),
+            single_peak_kb=round(single_peak, 2), dual_peak_kb=round(dual_peak, 2),
+            time_ratio=round(time_ratio, 3), mem_ratio=round(mem_ratio, 3),
+            max_time_ratio=max_time_ratio, max_mem_ratio=max_mem_ratio,
+            within_budget=(time_ratio <= max_time_ratio and mem_ratio <= max_mem_ratio),
+        )
 
     def run_fault_replay(self, seed: int = 42) -> FaultReplayReport:
         outcomes: list[ScenarioOutcome] = []

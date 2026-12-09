@@ -12,7 +12,8 @@
 - `src/brine_cell_align/caustic_grad_step/`：确定性能耗回归梯度累积、范数裁剪与衰减步进调度
 - `src/brine_cell_align/pinhole_leak_gate/`：离子膜针孔压降漂移异常隔离、对拍校验与换膜预警裁决
 - `src/brine_cell_align/chlor_policy_wal/`：SQLite WAL 盐水策略版本账本、检查点快照、幂等提交与乐观锁回滚
-- `src/brine_cell_align/brine_replay_bench/`：逐条/微批/整批/乱序/分片五态等价验证与线性内存基准
+- `src/brine_cell_align/policy_shadow/`：双版规程并行影子试算、负荷带覆盖门控接管、回放越界/超差恢复旧版
+- `src/brine_cell_align/brine_replay_bench/`：逐条/微批/整批/乱序/分片五态等价验证、线性内存基准与双路对照基准
 - `src/brine_cell_align/coordinator.py`：跨模块版本传播与批处理流水线协调器
 - `src/brine_cell_align/cli.py` 与 `http_api.py`：命令行诊断入口与标准库 HTTP API
 
@@ -30,6 +31,12 @@ PYTHONPATH=src python3 -m brine_cell_align.cli bench --items 1500 --batch-size 5
 
 # 运行五态等价与异常回放
 PYTHONPATH=src python3 -m brine_cell_align.cli fault-replay
+
+# 运行双版规程并行试算与接管全生命周期演示
+PYTHONPATH=src python3 -m brine_cell_align.cli shadow-demo
+
+# 运行双路（正式+影子）耗时/峰值内存对照基准（以现网单路为基线）
+PYTHONPATH=src python3 -m brine_cell_align.cli dual-bench --items 800 --batch-size 40
 
 # 启动 HTTP 服务（默认 8000，Compose 映射至宿主机 18401）
 PYTHONPATH=src python3 -m brine_cell_align.cli serve --host 0.0.0.0 --port 8000

@@ -57,6 +57,38 @@ class BenchReport:
 
 
 @dataclass(frozen=True, slots=True)
+class DualPathBenchReport:
+    """Dual (official + shadow) path cost measured against the single-path production baseline."""
+
+    items: int
+    batch_size: int
+    single_elapsed_ms: float
+    dual_elapsed_ms: float
+    single_peak_kb: float
+    dual_peak_kb: float
+    time_ratio: float
+    mem_ratio: float
+    max_time_ratio: float
+    max_mem_ratio: float
+    within_budget: bool
+
+    def to_dict(self) -> dict[str, Any]:
+        return {
+            "items": self.items,
+            "batch_size": self.batch_size,
+            "single_elapsed_ms": self.single_elapsed_ms,
+            "dual_elapsed_ms": self.dual_elapsed_ms,
+            "single_peak_kb": self.single_peak_kb,
+            "dual_peak_kb": self.dual_peak_kb,
+            "time_ratio": self.time_ratio,
+            "mem_ratio": self.mem_ratio,
+            "max_time_ratio": self.max_time_ratio,
+            "max_mem_ratio": self.max_mem_ratio,
+            "within_budget": self.within_budget,
+        }
+
+
+@dataclass(frozen=True, slots=True)
 class ScenarioOutcome:
     """Single adversarial replay check result."""
 

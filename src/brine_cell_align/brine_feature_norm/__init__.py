@@ -9,7 +9,7 @@ from .contracts import (
     NormalizedMicroBatch,
     NormStatsSummary,
 )
-from .service import BrineFeatureNormService
+from .service import BrineFeatureNormService, repack_screened_batches
 
 __all__ = [
     "BrineFeatureNormService",
@@ -20,4 +20,5 @@ __all__ = [
     "NormStatsSummary",
     "SENTINEL_HIGH_THRESHOLD",
     "SENTINEL_LOW_THRESHOLD",
+    "repack_screened_batches",
 ]

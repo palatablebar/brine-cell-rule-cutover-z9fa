@@ -1,8 +1,9 @@
 """Brine concentration scaling, sentinel guard, and zero-contribution cell masking."""
 
 import math
+from dataclasses import replace
 from decimal import Decimal, localcontext
-from typing import Iterable
+from typing import Iterable, Sequence
 
 from brine_cell_align.chlor_policy_wal.contracts import PolicySnapshot
 from brine_cell_align.electrolyzer_feed.contracts import BrineCellReading, MicroBatchSlice
@@ -224,3 +225,28 @@ class BrineFeatureNormService:
             if val <= SENTINEL_LOW_THRESHOLD or val >= SENTINEL_HIGH_THRESHOLD:
                 return "SENTINEL_VALUE"
         return None
+
+
+def repack_screened_batches(
+    norm_batches: Sequence[NormalizedMicroBatch],
+    screened_samples: Sequence[NormalizedCellSample],
+    policy: PolicySnapshot,
+) -> tuple[NormalizedMicroBatch, ...]:
+    """Rebinds gate-screened samples onto their original micro-batch slices in order."""
+    idx = 0
+    repacked: list[NormalizedMicroBatch] = []
+    for nb in norm_batches:
+        cnt = len(nb.samples)
+        chunk = tuple(screened_samples[idx : idx + cnt])
+        idx += cnt
+        repacked.append(
+            replace(
+                nb,
+                samples=chunk,
+                active_count=sum(1 for s in chunk if s.is_effective),
+                isolated_count=sum(1 for s in chunk if s.is_quarantined),
+                policy_version=policy.policy_version,
+                policy_revision=policy.revision,
+            )
+        )
+    return tuple(repacked)

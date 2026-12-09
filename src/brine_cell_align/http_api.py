@@ -12,6 +12,7 @@ from brine_cell_align.chlor_policy_wal import (
     PolicyNotFoundError,
 )
 from brine_cell_align.coordinator import BrineCellCoordinator
+from brine_cell_align.policy_shadow import ShadowCandidateSpec, ShadowStateError
 
 REGISTERED_ROUTES = (
     {"method": "GET", "path": "/healthz", "summary": "Service and WAL health probe"},
@@ -20,6 +21,11 @@ REGISTERED_ROUTES = (
     {"method": "POST", "path": "/api/v1/chlor/batches", "summary": "Ingest and commit brine cell micro-batch"},
     {"method": "POST", "path": "/api/v1/chlor/policies/rollback", "summary": "Rollback policy and freeze stale state"},
     {"method": "GET", "path": "/api/v1/chlor/audit", "summary": "Policy checkpoint and batch audit log"},
+    {"method": "POST", "path": "/api/v1/chlor/shadow/register", "summary": "Register candidate policy for parallel shadow trial"},
+    {"method": "GET", "path": "/api/v1/chlor/shadow/state", "summary": "Shadow trial phase, coverage, and budget state"},
+    {"method": "POST", "path": "/api/v1/chlor/shadow/takeover", "summary": "System-gated candidate takeover attempt"},
+    {"method": "POST", "path": "/api/v1/chlor/shadow/abort", "summary": "Abort candidate and freeze its version"},
+    {"method": "POST", "path": "/api/v1/chlor/shadow/replay", "summary": "Replay verification; restores old version on breach"},
 )
 
 
@@ -106,6 +112,53 @@ def dispatch_request(
             return 404, {"error": str(exc), "code": "POLICY_NOT_FOUND"}
         except (KeyError, TypeError, ValueError, json.JSONDecodeError) as exc:
             return 400, {"error": str(exc), "code": "BAD_REQUEST"}
+
+    if verb == "POST" and path == "/api/v1/chlor/shadow/register":
+        try:
+            payload = _parse_json_object(body_bytes)
+            spec = ShadowCandidateSpec(
+                policy_version=str(payload["policy_version"]),
+                brine_target_gpl=float(payload.get("brine_target_gpl", 305.0)),
+                impurity_limit_ppm=float(payload.get("impurity_limit_ppm", 25.0)),
+                voltage_drift_mv_limit=float(payload.get("voltage_drift_mv_limit", 45.0)),
+                clip_norm=float(payload.get("clip_norm", 8.0)),
+                learning_rate=float(payload.get("learning_rate", 0.04)),
+                l2_reg=float(payload.get("l2_reg", 0.001)),
+                allow_late_ms=int(payload.get("allow_late_ms", 5000)),
+                min_samples_per_band=int(payload.get("min_samples_per_band", 8)),
+                auto_takeover=bool(payload.get("auto_takeover", False)),
+                replay_parity_tol=float(payload.get("replay_parity_tol", 1e-9)),
+                replay_max_loss_ratio=float(payload.get("replay_max_loss_ratio", 1.5)),
+                kwh_estimate_floor=float(payload.get("kwh_estimate_floor", 1500.0)),
+                kwh_estimate_ceiling=float(payload.get("kwh_estimate_ceiling", 4000.0)),
+            )
+            return 200, coordinator.register_shadow_candidate(spec)
+        except ShadowStateError as exc:
+            return 409, {"error": str(exc), "code": "SHADOW_STATE_CONFLICT"}
+        except (KeyError, TypeError, ValueError, json.JSONDecodeError) as exc:
+            return 400, {"error": str(exc), "code": "BAD_REQUEST"}
+
+    if verb == "GET" and path == "/api/v1/chlor/shadow/state":
+        return 200, coordinator.shadow_state()
+
+    if verb == "POST" and path == "/api/v1/chlor/shadow/takeover":
+        try:
+            return 200, coordinator.attempt_takeover()
+        except ShadowStateError as exc:
+            return 409, {"error": str(exc), "code": "SHADOW_NOT_READY", "shadow": coordinator.shadow_state()}
+
+    if verb == "POST" and path == "/api/v1/chlor/shadow/abort":
+        try:
+            payload = _parse_json_object(body_bytes) if body_bytes else {}
+            reason = str(payload.get("reason", "operator_abort"))
+            return 200, coordinator.abort_shadow(reason=reason)
+        except ShadowStateError as exc:
+            return 409, {"error": str(exc), "code": "SHADOW_STATE_CONFLICT"}
+        except (TypeError, ValueError, json.JSONDecodeError) as exc:
+            return 400, {"error": str(exc), "code": "BAD_REQUEST"}
+
+    if verb == "POST" and path == "/api/v1/chlor/shadow/replay":
+        return 200, coordinator.run_shadow_replay()
 
     return 404, {"error": f"route not found: {verb} {path}", "code": "NOT_FOUND"}
 
