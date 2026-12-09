@@ -1,0 +1,18 @@
+[build-system]
+requires = []
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "brine-cell-align"
+version = "0.1.0"
+description = "Chlor-alkali membrane electrolyzer brine-caustic micro-batch aggregation and cell diagnostics"
+readme = "README.md"
+requires-python = ">=3.11"
+dependencies = []
+
+[project.scripts]
+brine-cell-align = "brine_cell_align.cli:main"
+
+[tool.pytest.ini_options]
+pythonpath = ["src"]
+testpaths = ["tests"]
